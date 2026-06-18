@@ -1,3 +1,6 @@
+use std::time::{Duration, Instant};
+
+use esp_idf_hal::delay::FreeRtos;
 use esp_idf_hal::gpio::{Output, PinDriver};
 use esp_idf_hal::peripherals::Peripherals;
 
@@ -70,7 +73,7 @@ impl<'a> SevenSegment<'a> {
 
         Ok(())
     }
-    fn trigger_off(&mut self, mask: u8) -> anyhow::Result<()> {
+    fn trigger_off(&mut self) -> anyhow::Result<()> {
         self.seg_dp.set_low()?;
         self.seg_a.set_low()?;
         self.seg_b.set_low()?;
@@ -100,7 +103,7 @@ fn main() -> anyhow::Result<()> {
 
     let mut sev_seg = SevenSegment::new(seg_a, seg_b, seg_c, seg_d, seg_e, seg_f, seg_g, seg_dp);
 
-    let mut digits_pin = vec![
+    let mut digits_pin: [PinDriver<'_, Output>; 3] = [
         PinDriver::output(peripherals.pins.gpio19)?,
         PinDriver::output(peripherals.pins.gpio21)?,
         PinDriver::output(peripherals.pins.gpio22)?,
@@ -108,34 +111,30 @@ fn main() -> anyhow::Result<()> {
 
     let mut counter: u16 = 8;
 
+    let mut last_increment = Instant::now();
+
     loop {
         let masks = get_number_masks(counter);
 
-        let full_durations: u64 = 1000;
-        let sleep_duration: u64 = 1;
+        for (index, digit) in digits_pin.iter_mut().enumerate() {
+            sev_seg.trigger_on(masks[index])?;
 
-        let reps: u64 = full_durations / sleep_duration / 3;
+            digit.set_high()?;
 
-        for _ in 1..reps {
-            for (index, digit) in digits_pin.iter_mut().enumerate() {
-                digit.set_low()?;
-                sev_seg.trigger_off(masks[index])?;
-            }
+            FreeRtos::delay_ms(1);
 
-            for (index, digit) in digits_pin.iter_mut().enumerate() {
-                sev_seg.trigger_on(masks[index])?;
-
-                digit.set_high()?;
-                std::thread::sleep(std::time::Duration::from_millis(sleep_duration));
-                digit.set_low()?;
-                sev_seg.trigger_off(masks[index])?;
-            }
+            digit.set_low()?;
+            sev_seg.trigger_off()?;
         }
 
-        if counter == 999 {
-            counter = 0;
-        } else {
-            counter += 1;
+        if last_increment.elapsed() >= Duration::from_secs(1) {
+            if counter == 999 {
+                counter = 0;
+            } else {
+                counter += 1;
+            }
+
+            last_increment = Instant::now();
         }
     }
 }
